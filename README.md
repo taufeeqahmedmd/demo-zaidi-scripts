@@ -47,6 +47,9 @@ its own resource group.
   region offers; `--lab` needs about 6 to 10. A free trial (4 vCPUs) is too small. The
   script checks this before creating anything, unless Azure reports no quota figures; then
   it says so and Azure enforces the limit when the VMs are created.
+- **Resource providers.** On a subscription that has never run VMs, the script first
+  registers `Microsoft.Compute`, `Microsoft.Network` and `Microsoft.MarketplaceOrdering`.
+  This is free and can take several minutes. Your account needs permission to register them.
 - **Cost.** VMs, disks and a NAT gateway are billed until deleted:
   `bash fincore/azure/destroy.sh`
 - **Marketplace.** The script accepts the free Rocky Linux 9 image terms on your

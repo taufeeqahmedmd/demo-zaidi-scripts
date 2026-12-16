@@ -106,16 +106,48 @@ done
 
 # ---- Preflight: find VM sizes that are offered and, if Azure says, fit the vCPU quota --
 declare -A FREE=()
-QUOTA_KNOWN=0 USAGE_ROWS=0 USAGE_RC=0 SKU_ROWS=0 SKU_RC=0
+QUOTA_KNOWN=0 USAGE_ROWS=0 USAGE_RC=0 SKU_ROWS=0 SKU_RC=0 REGISTERED_NOW=0 TOTAL_FREE='' SHORTFALL=''
 
 facts() {
   printf 'Region %s: %s VM sizes listed (az exit %s), %s vCPU usage rows (az exit %s), free regional vCPUs: %s.' \
-    "$LOCATION" "$SKU_ROWS" "$SKU_RC" "$USAGE_ROWS" "$USAGE_RC" "${FREE[cores]-not reported}"
+    "$LOCATION" "$SKU_ROWS" "$SKU_RC" "$USAGE_ROWS" "$USAGE_RC" "${TOTAL_FREE:-not reported}"
 }
 
-# Free vCPUs per family and in total. Some restricted subscriptions report nothing.
+provider_state() {
+  az provider show -n "$1" --query registrationState -o tsv || true
+}
+
+# A subscription that has never run VMs has its resource providers switched off, and Azure
+# may then report no vCPU quota. Registering them is free and needed once.
+register_providers() {
+  local namespace state try
+  local -a pending=()
+  for namespace in Microsoft.Compute Microsoft.Network Microsoft.MarketplaceOrdering; do
+    [[ $(provider_state "$namespace") == Registered ]] && continue
+    log "Registering $namespace for this subscription (free, once only)"
+    az provider register -n "$namespace" -o none ||
+      die "Could not register $namespace (Azure's reason is above). Nothing has been created."
+    pending+=("$namespace")
+  done
+  ((${#pending[@]})) || return 0
+  REGISTERED_NOW=1
+  for namespace in "${pending[@]}"; do
+    for ((try = 1; ; try++)); do
+      state=$(provider_state "$namespace")
+      [[ $state == Registered ]] && break
+      ((try < 60)) || die "$namespace is still '${state:-unknown}' after 15 minutes. Nothing has been created.
+Wait a little, then run the same command again."
+      echo "  $namespace: ${state:-unknown}, waiting..."
+      sleep 15
+    done
+    echo "  $namespace: Registered"
+  done
+}
+
+# Free vCPUs per family and in total. Some subscriptions report nothing.
 read_quota() {
   local name used limit
+  USAGE_RC=0 USAGE_ROWS=0
   az vm list-usage -l "$LOCATION" --query '[].[name.value, currentValue, limit]' -o tsv \
     >"$WORKDIR/usage.tsv" 2>"$WORKDIR/usage.err" || USAGE_RC=$?
   while IFS=$'\t' read -r name used limit; do
@@ -139,7 +171,11 @@ choose_size() {
       family=${family,,}
       need=$((cpus * count))
       # A family with no figure of its own is limited by the regional figure only.
-      ((${FREE[$family]-${FREE[cores]}} >= need && ${FREE[cores]} >= need)) || continue
+      if ! ((${FREE[$family]-${FREE[cores]}} >= need && ${FREE[cores]} >= need)); then
+        SHORTFALL+="
+  $name: needs $need vCPUs, free in its family: ${FREE[$family]-not reported}, free in region: ${FREE[cores]}"
+        continue
+      fi
       [[ -z ${FREE[$family]+set} ]] || FREE[$family]=$((${FREE[$family]} - need))
       FREE[cores]=$((${FREE[cores]} - need))
     fi
@@ -160,10 +196,9 @@ Tried: $*
 Run 'bash $HERE/probe.sh' to see what this subscription allows, or try another region with -l."
   fi
   die "The VM sizes for $role are offered, but do not fit your vCPU quota.
-$(facts)
-Tried: $*
-Try another region (-l), the smaller lab (--lab), or request more quota in the portal under Quotas.
-A free trial subscription (4 vCPUs) is too small for this lab."
+$(facts)$SHORTFALL
+Nothing has been created. Try another region (-l), the smaller lab (--lab), or request more
+quota in the portal under Quotas."
 }
 
 PRIMARY_OVERRIDE=${PRIMARY_SIZE:-}
@@ -173,12 +208,20 @@ read -ra NODE_CANDIDATES <<<"${NODE_OVERRIDE:-$NODE_DEFAULTS}"
 QUOTA_NOTE=''
 
 if ((${#NEW[@]})); then
+  register_providers
   log "Checking VM sizes and quota in $LOCATION (the size list is slow to load)"
   az vm list-skus -l "$LOCATION" --resource-type virtualMachines \
     --query '[?length(restrictions[?type==`Location`])==`0`].[name, family, capabilities[?name==`vCPUs`].value | [0]]' \
     -o tsv >"$WORKDIR/skus.tsv" 2>"$WORKDIR/skus.err" || SKU_RC=$?
   SKU_ROWS=$(grep -c . "$WORKDIR/skus.tsv" || true)
   read_quota
+  # Quota figures can lag behind a fresh registration.
+  for ((try = 0; try < 8 && REGISTERED_NOW && !QUOTA_KNOWN; try++)); do
+    echo '  Waiting for Azure to report the vCPU quota...'
+    sleep 15
+    read_quota
+  done
+  TOTAL_FREE=${FREE[cores]-}
 
   PRIMARY_SIZE=''
   NODE_SIZE=''
@@ -217,6 +260,7 @@ Code           : $REPO_URL (branch $REPO_REF)
 New VMs        : ${NEW[*]:-none}
 VM sizes       : primary ${PRIMARY_SIZE:-unchanged}, nodes ${NODE_SIZE:-unchanged}
 The VMs, disks and NAT gateway are billed until you run: bash $HERE/destroy.sh -g $RG
+Continuing also accepts the free Rocky Linux marketplace terms for this subscription.
 EOF
 if [[ -n $QUOTA_NOTE ]]; then
   printf '\nNOTE: %s\nIf Azure refuses the VMs, delete what was created with the command above.\n' "$QUOTA_NOTE"
@@ -224,6 +268,15 @@ fi
 if ((!ASSUME_YES && ${#NEW[@]})); then
   read -rp 'Continue? [y/N] ' answer
   [[ $answer == [yY]* ]] || exit 1
+fi
+
+# ---- Marketplace terms: before anything billable, in case the subscription refuses them
+ROCKY_PLAN=()
+if ((${#NEW[@]})) && [[ -n $(az vm image show --urn "$ROCKY_URN" --query plan.name -o tsv) ]]; then
+  az vm image terms accept --urn "$ROCKY_URN" -o none ||
+    die "Could not accept the Rocky Linux marketplace terms (Azure's reason is above).
+This subscription may not allow marketplace images. Nothing new has been created."
+  ROCKY_PLAN=(--plan-publisher resf --plan-product rockylinux-x86_64 --plan-name 9-base)
 fi
 
 # ---- Network: private subnet, outbound through NAT, private DNS -----------------------
@@ -278,12 +331,6 @@ if ((${#NEW[@]})); then
   if [[ ! -f $SSH_KEY.pub ]]; then
     mkdir -p "$HOME/.ssh"
     ssh-keygen -q -t rsa -b 4096 -N '' -f "$SSH_KEY"
-  fi
-  ROCKY_PLAN=()
-  if [[ -n $(az vm image show --urn "$ROCKY_URN" --query plan.name -o tsv) ]]; then
-    az vm image terms accept --urn "$ROCKY_URN" -o none ||
-      die 'Could not accept the Rocky Linux marketplace terms. Your subscription may not allow marketplace images.'
-    ROCKY_PLAN=(--plan-publisher resf --plan-product rockylinux-x86_64 --plan-name 9-base)
   fi
   log "Creating VMs: ${NEW[*]}"
   in_parallel create_vm "${NEW[@]}"
