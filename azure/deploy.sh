@@ -197,7 +197,7 @@ or set PRIMARY_SIZE and NODE_SIZE to sizes you know it allows."
   else
     if ((!QUOTA_KNOWN)); then
       QUOTA_NOTE="Azure reported no regional vCPU quota, so it is not checked. $(facts)
-$(tail -n 3 "$WORKDIR/usage.err")"
+$(sed -n '1,3{s/^ERROR: *//;s/^/Azure said: /;p}' "$WORKDIR/usage.err")"
     fi
     if ((NEW_PRIMARY)); then
       choose_size PRIMARY_SIZE 1 "${PRIMARY_CANDIDATES[@]}" ||

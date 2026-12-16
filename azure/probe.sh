@@ -28,7 +28,7 @@ detail() { printf '%s\n' "$*" | mask >>"$REPORT"; }
 # fetch az-arguments...: run a read-only command into OUT and RC.
 fetch() {
   RC=0
-  OUT=$(az "$@" 2>"$TMP/err") || RC=$?
+  OUT=$(az "$@" 2>"$TMP/err" </dev/null) || RC=$?
 }
 record() {
   detail ''
