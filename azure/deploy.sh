@@ -39,8 +39,6 @@ while (($#)); do
   esac
 done
 
-UBUNTU_URN=Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2:latest
-ROCKY_URN=resf:rockylinux-x86_64:9-base:latest
 SSH_KEY=$HOME/.ssh/id_rsa
 LOGDIR=$HOME/fincore-logs
 WORKDIR=$(mktemp -d)
@@ -106,50 +104,109 @@ for vm in "${WANTED[@]}"; do
   fi
 done
 
-# ---- Preflight: find VM sizes that are available and fit in the vCPU quota ------------
-declare -A FREE
+# ---- Preflight: find VM sizes that are offered and, if Azure says, fit the vCPU quota --
+declare -A FREE=()
+QUOTA_KNOWN=0 USAGE_ROWS=0 USAGE_RC=0 SKU_ROWS=0 SKU_RC=0
+
+facts() {
+  printf 'Region %s: %s VM sizes listed (az exit %s), %s vCPU usage rows (az exit %s), free regional vCPUs: %s.' \
+    "$LOCATION" "$SKU_ROWS" "$SKU_RC" "$USAGE_ROWS" "$USAGE_RC" "${FREE[cores]-not reported}"
+}
+
+# Free vCPUs per family and in total. Some restricted subscriptions report nothing.
+read_quota() {
+  local name used limit
+  az vm list-usage -l "$LOCATION" --query '[].[name.value, currentValue, limit]' -o tsv \
+    >"$WORKDIR/usage.tsv" 2>"$WORKDIR/usage.err" || USAGE_RC=$?
+  while IFS=$'\t' read -r name used limit; do
+    [[ -n $name && $used =~ ^[0-9]+$ && $limit =~ ^[0-9]+$ ]] || continue
+    FREE[${name,,}]=$((limit - used))
+    USAGE_ROWS=$((USAGE_ROWS + 1))
+  done <"$WORKDIR/usage.tsv"
+  [[ -z ${FREE[cores]+set} ]] || QUOTA_KNOWN=1
+}
+
 # choose_size VARIABLE COUNT CANDIDATE...
+# Returns 1 if no candidate is offered here, 2 if those offered do not fit the quota.
 choose_size() {
   local -n chosen=$1
-  local count=$2 candidate name family cpus
+  local count=$2 candidate name family cpus need result=1
   shift 2
   for candidate in "$@"; do
     IFS=$'\t' read -r name family cpus < <(awk -F'\t' -v s="$candidate" '$1 == s' "$WORKDIR/skus.tsv") || continue
-    if ((${FREE[$family]:-0} >= cpus * count && ${FREE[cores]:-0} >= cpus * count)); then
-      chosen=$name
-      FREE[$family]=$((${FREE[$family]} - cpus * count))
-      FREE[cores]=$((${FREE[cores]} - cpus * count))
-      return 0
+    result=2
+    if ((QUOTA_KNOWN)); then
+      family=${family,,}
+      need=$((cpus * count))
+      # A family with no figure of its own is limited by the regional figure only.
+      ((${FREE[$family]-${FREE[cores]}} >= need && ${FREE[cores]} >= need)) || continue
+      [[ -z ${FREE[$family]+set} ]] || FREE[$family]=$((${FREE[$family]} - need))
+      FREE[cores]=$((${FREE[cores]} - need))
     fi
+    chosen=$name
+    return 0
   done
-  return 1
+  return "$result"
 }
 
-quota_error() {
-  die "No suitable VM size fits your vCPU quota in $LOCATION (free regional vCPUs: ${FREE[cores]:-unknown}).
+# size_error ROLE STATUS CANDIDATE...
+size_error() {
+  local role=$1 status=$2
+  shift 2
+  if ((status == 1)); then
+    die "None of the VM sizes for $role is offered to this subscription in $LOCATION.
+$(facts)
+Tried: $*
+Run 'bash $HERE/probe.sh' to see what this subscription allows, or try another region with -l."
+  fi
+  die "The VM sizes for $role are offered, but do not fit your vCPU quota.
+$(facts)
+Tried: $*
 Try another region (-l), the smaller lab (--lab), or request more quota in the portal under Quotas.
 A free trial subscription (4 vCPUs) is too small for this lab."
 }
 
-read -ra PRIMARY_CANDIDATES <<<"${PRIMARY_SIZE:-Standard_D2as_v5 Standard_D2s_v5 Standard_B2ms Standard_B2as_v2 Standard_B2s_v2 Standard_D2s_v3}"
-read -ra NODE_CANDIDATES <<<"${NODE_SIZE:-Standard_B1ms Standard_B2als_v2 Standard_B2ls_v2 Standard_B2s Standard_B2as_v2 Standard_D2as_v5 Standard_D2s_v5}"
+PRIMARY_OVERRIDE=${PRIMARY_SIZE:-}
+NODE_OVERRIDE=${NODE_SIZE:-}
+read -ra PRIMARY_CANDIDATES <<<"${PRIMARY_OVERRIDE:-$PRIMARY_DEFAULTS}"
+read -ra NODE_CANDIDATES <<<"${NODE_OVERRIDE:-$NODE_DEFAULTS}"
+QUOTA_NOTE=''
 
 if ((${#NEW[@]})); then
   log "Checking VM sizes and quota in $LOCATION (the size list is slow to load)"
   az vm list-skus -l "$LOCATION" --resource-type virtualMachines \
     --query '[?length(restrictions[?type==`Location`])==`0`].[name, family, capabilities[?name==`vCPUs`].value | [0]]' \
-    -o tsv >"$WORKDIR/skus.tsv"
-  while IFS=$'\t' read -r name used limit; do
-    FREE[$name]=$((limit - used))
-  done < <(az vm list-usage -l "$LOCATION" --query '[].[name.value, currentValue, limit]' -o tsv)
+    -o tsv >"$WORKDIR/skus.tsv" 2>"$WORKDIR/skus.err" || SKU_RC=$?
+  SKU_ROWS=$(grep -c . "$WORKDIR/skus.tsv" || true)
+  read_quota
 
   PRIMARY_SIZE=''
   NODE_SIZE=''
-  if ((NEW_PRIMARY)); then
-    choose_size PRIMARY_SIZE 1 "${PRIMARY_CANDIDATES[@]}" || quota_error
-  fi
-  if ((NEW_NODE_COUNT)); then
-    choose_size NODE_SIZE "$NEW_NODE_COUNT" "${NODE_CANDIDATES[@]}" || quota_error
+  if ((SKU_ROWS == 0)); then
+    # Nothing to check against: go on only if the user named every size that is needed.
+    if { ((NEW_PRIMARY)) && [[ -z $PRIMARY_OVERRIDE ]]; } || { ((NEW_NODE_COUNT)) && [[ -z $NODE_OVERRIDE ]]; }; then
+      die "Azure listed no VM sizes for $LOCATION.
+$(facts)
+$(tail -n 3 "$WORKDIR/skus.err")
+Run 'bash $HERE/probe.sh' to see what this subscription allows,
+or set PRIMARY_SIZE and NODE_SIZE to sizes you know it allows."
+    fi
+    PRIMARY_SIZE=$PRIMARY_OVERRIDE
+    NODE_SIZE=$NODE_OVERRIDE
+    QUOTA_NOTE='Azure listed no VM sizes, so your sizes and the quota are not checked.'
+  else
+    if ((!QUOTA_KNOWN)); then
+      QUOTA_NOTE="Azure reported no regional vCPU quota, so it is not checked. $(facts)
+$(tail -n 3 "$WORKDIR/usage.err")"
+    fi
+    if ((NEW_PRIMARY)); then
+      choose_size PRIMARY_SIZE 1 "${PRIMARY_CANDIDATES[@]}" ||
+        size_error 'the primary' $? "${PRIMARY_CANDIDATES[@]}"
+    fi
+    if ((NEW_NODE_COUNT)); then
+      choose_size NODE_SIZE "$NEW_NODE_COUNT" "${NODE_CANDIDATES[@]}" ||
+        size_error "the $NEW_NODE_COUNT other nodes" $? "${NODE_CANDIDATES[@]}"
+    fi
   fi
 fi
 
@@ -161,6 +218,9 @@ New VMs        : ${NEW[*]:-none}
 VM sizes       : primary ${PRIMARY_SIZE:-unchanged}, nodes ${NODE_SIZE:-unchanged}
 The VMs, disks and NAT gateway are billed until you run: bash $HERE/destroy.sh -g $RG
 EOF
+if [[ -n $QUOTA_NOTE ]]; then
+  printf '\nNOTE: %s\nIf Azure refuses the VMs, delete what was created with the command above.\n' "$QUOTA_NOTE"
+fi
 if ((!ASSUME_YES && ${#NEW[@]})); then
   read -rp 'Continue? [y/N] ' answer
   [[ $answer == [yY]* ]] || exit 1
@@ -168,7 +228,9 @@ fi
 
 # ---- Network: private subnet, outbound through NAT, private DNS -----------------------
 if ((!GROUP_EXISTS)); then
-  az group create -n "$RG" -l "$LOCATION" --tags project=fincore-capstone -o none
+  az group create -n "$RG" -l "$LOCATION" --tags project=fincore-capstone -o none ||
+    die "Could not create resource group $RG (Azure's reason is above). Training labs often
+allow only a group made for you. Run 'bash $HERE/probe.sh' to see what is allowed."
 fi
 
 if [[ -z $ADD ]]; then

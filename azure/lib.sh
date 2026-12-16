@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
-# Helpers shared by deploy.sh and verify.sh. Expects RG, WORKDIR and LOGDIR to be set.
+# Shared by deploy.sh, verify.sh and probe.sh. The VM helpers expect RG, WORKDIR and LOGDIR.
+
+# shellcheck disable=SC2034  # these are used by the scripts that source this file
+{
+  UBUNTU_URN=Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2:latest
+  ROCKY_URN=resf:rockylinux-x86_64:9-base:latest
+  # VM sizes to try, cheapest suitable first.
+  PRIMARY_DEFAULTS='Standard_D2as_v5 Standard_D2s_v5 Standard_B2ms Standard_B2as_v2 Standard_B2s_v2 Standard_D2s_v3'
+  NODE_DEFAULTS='Standard_B1ms Standard_B2als_v2 Standard_B2ls_v2 Standard_B2s Standard_B2as_v2 Standard_D2as_v5 Standard_D2s_v5'
+}
 
 log() { printf '\n[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() {

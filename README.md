@@ -29,11 +29,24 @@ is reused.
 | `-g <name>` | Resource group (default `rg-fincore-puppet`) |
 | `-y` | Do not ask for confirmation |
 
+**Training labs and restricted subscriptions**
+
+Before deploying, check what the subscription allows. This creates and changes nothing:
+
+```bash
+bash fincore/azure/probe.sh
+```
+
+It lists your resource groups, permissions, policies, vCPU quota, available VM sizes and
+images, and saves the details to `~/fincore-probe.txt`. The deploy script expects to create
+its own resource group.
+
 **Before you start**
 
 - **vCPU quota.** The full lab needs about 10 to 18 vCPUs, depending on which VM sizes the
   region offers; `--lab` needs about 6 to 10. A free trial (4 vCPUs) is too small. The
-  script checks this before creating anything.
+  script checks this before creating anything, unless Azure reports no quota figures; then
+  it says so and Azure enforces the limit when the VMs are created.
 - **Cost.** VMs, disks and a NAT gateway are billed until deleted:
   `bash fincore/azure/destroy.sh`
 - **Marketplace.** The script accepts the free Rocky Linux 9 image terms on your
@@ -145,5 +158,5 @@ rules are managed. These would need work before real production use.
   `/var/log/fincore-agent.log`.
 - **"run command extension execution is in progress":** an earlier run is still working on
   that VM. Wait a few minutes and run the script again.
-- **No size fits the quota:** try another region with `-l`, use `--lab`, or set `NODE_SIZE`
-  and `PRIMARY_SIZE`.
+- **No size is offered, or none fits the quota:** run `probe.sh`, then try another region
+  with `-l`, use `--lab`, or set `NODE_SIZE` and `PRIMARY_SIZE`.
