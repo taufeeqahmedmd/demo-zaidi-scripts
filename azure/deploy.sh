@@ -164,6 +164,7 @@ choose_size() {
   local -n chosen=$1
   local count=$2 candidate name family cpus need result=1
   shift 2
+  SHORTFALL=''
   for candidate in "$@"; do
     IFS=$'\t' read -r name family cpus < <(awk -F'\t' -v s="$candidate" '$1 == s' "$WORKDIR/skus.tsv") || continue
     result=2
@@ -173,7 +174,7 @@ choose_size() {
       # A family with no figure of its own is limited by the regional figure only.
       if ! ((${FREE[$family]-${FREE[cores]}} >= need && ${FREE[cores]} >= need)); then
         SHORTFALL+="
-  $name: needs $need vCPUs, free in its family: ${FREE[$family]-not reported}, free in region: ${FREE[cores]}"
+  $name: needs $need vCPUs, free in its family: ${FREE[$family]-not reported}, left in region for these: ${FREE[cores]}"
         continue
       fi
       [[ -z ${FREE[$family]+set} ]] || FREE[$family]=$((${FREE[$family]} - need))
