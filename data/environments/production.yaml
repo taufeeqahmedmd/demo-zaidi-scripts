@@ -1,0 +1,13 @@
+---
+# "first" merge: this list replaces the common one.
+profile::base::ntp_servers:
+  - 'time.google.com'
+  - 'time.cloudflare.com'
+
+# "deep" merge: only the source changes, the port is inherited from common.
+profile::base::firewall_rules:
+  '020 accept monitoring scrape':
+    source: '10.10.0.0/16'
+
+profile::database::db_password: 'ENC[PKCS7,REPLACE_ME]'
+profile::database::postgres_password: 'ENC[PKCS7,REPLACE_ME]'

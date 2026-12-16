@@ -1,0 +1,5 @@
+---
+profile::base::firewall_rules:
+  '100 accept http from internal network':
+    dport: 80
+    source: '10.0.0.0/8'

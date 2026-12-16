@@ -1,0 +1,8 @@
+<%- | Array[String[1], 1] $servers | -%>
+# Managed by Puppet.
+<% $servers.each |$server| { -%>
+server <%= $server %> iburst
+<% } -%>
+driftfile /var/lib/chrony/drift
+makestep 1.0 3
+rtcsync

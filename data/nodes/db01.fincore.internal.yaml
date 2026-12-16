@@ -1,0 +1,4 @@
+---
+profile::database::backup_hour: 1
+profile::base::admin_users:
+  - 'dbadmin'

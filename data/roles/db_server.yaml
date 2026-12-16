@@ -1,0 +1,5 @@
+---
+profile::base::firewall_rules:
+  '100 accept postgresql from internal network':
+    dport: 5432
+    source: '10.0.0.0/8'

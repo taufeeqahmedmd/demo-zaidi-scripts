@@ -1,0 +1,23 @@
+<%- |
+  String[1] $user,
+  Integer[1] $worker_processes,
+| -%>
+# Managed by Puppet.
+user <%= $user %>;
+worker_processes <%= $worker_processes %>;
+pid /run/nginx.pid;
+error_log /var/log/nginx/error.log;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    access_log /var/log/nginx/access.log;
+    sendfile on;
+    server_tokens off;
+    keepalive_timeout 65;
+    include /etc/nginx/conf.d/*.conf;
+}

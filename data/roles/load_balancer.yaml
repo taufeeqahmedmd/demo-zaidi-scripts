@@ -1,0 +1,4 @@
+---
+profile::base::firewall_rules:
+  '100 accept http':
+    dport: 80

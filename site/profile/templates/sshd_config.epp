@@ -1,0 +1,27 @@
+<%- |
+  Integer[1, 65535] $port,
+  Boolean $permit_root_login,
+  Boolean $password_authentication,
+  Integer[1] $max_auth_tries,
+  String[1] $log_level,
+  Array[String[1]] $allow_groups,
+| -%>
+# Managed by Puppet. Local changes are overwritten on the next run.
+Port <%= $port %>
+PermitRootLogin <%= $permit_root_login ? { true => 'yes', default => 'no' } %>
+PasswordAuthentication <%= $password_authentication ? { true => 'yes', default => 'no' } %>
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+UsePAM yes
+X11Forwarding no
+MaxAuthTries <%= $max_auth_tries %>
+ClientAliveInterval 300
+ClientAliveCountMax 2
+LogLevel <%= $log_level %>
+<% unless $allow_groups.empty { -%>
+AllowGroups <%= $allow_groups.join(' ') %>
+<% } -%>
+Subsystem sftp internal-sftp
+# Included last: sshd keeps the first value it reads, so the settings above win.
+Include /etc/ssh/sshd_config.d/*.conf

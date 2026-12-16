@@ -1,0 +1,21 @@
+---
+version: 5
+
+defaults:
+  datadir: data
+  lookup_key: eyaml_lookup_key
+  options:
+    pkcs7_private_key: /etc/puppetlabs/puppet/eyaml/private_key.pkcs7.pem
+    pkcs7_public_key: /etc/puppetlabs/puppet/eyaml/public_key.pkcs7.pem
+
+hierarchy:
+  - name: 'Tier 1: node'
+    path: 'nodes/%{trusted.certname}.yaml'
+  - name: 'Tier 2: role'
+    path: 'roles/%{trusted.extensions.pp_role}.yaml'
+  - name: 'Tier 3: environment'
+    path: 'environments/%{environment}.yaml'
+  - name: 'Tier 4: OS family'
+    path: 'os/%{facts.os.family}.yaml'
+  - name: 'Tier 5: common defaults'
+    path: 'common.yaml'

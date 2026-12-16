@@ -1,0 +1,12 @@
+<%- |
+  String[1] $backup_dir,
+  Integer[1] $retention_days,
+| -%>
+#!/bin/bash
+# Managed by Puppet.
+set -euo pipefail
+umask 077
+target="<%= $backup_dir %>/all-$(date +%Y%m%dT%H%M%SZ).sql.gz"
+pg_dumpall | gzip > "${target}.partial"
+mv "${target}.partial" "${target}"
+find <%= $backup_dir %> -name 'all-*.sql.gz' -mtime +<%= $retention_days %> -delete

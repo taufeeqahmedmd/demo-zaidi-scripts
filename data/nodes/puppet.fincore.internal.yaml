@@ -1,0 +1,8 @@
+---
+profile::base::firewall_rules:
+  '100 accept puppetserver':
+    dport: 8140
+    source: '10.0.0.0/8'
+  '101 accept puppetdb':
+    dport: 8081
+    source: '10.0.0.0/8'

@@ -1,0 +1,6 @@
+---
+profile::webserver::nginx_user: 'www-data'
+profile::webserver::php_package: 'php-fpm'
+profile::webserver::php_service: 'php8.1-fpm'
+profile::webserver::php_socket: '/run/php/php8.1-fpm.sock'
+profile::database::pg_version: '14'

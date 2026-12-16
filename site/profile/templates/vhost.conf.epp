@@ -1,0 +1,33 @@
+<%- |
+  String[1] $server_name,
+  Integer[1, 65535] $port,
+  String[1] $docroot,
+  String[1] $index_file,
+  Boolean $php,
+  String[1] $php_socket,
+| -%>
+# Managed by Puppet.
+server {
+    listen <%= $port %>;
+    server_name <%= $server_name %>;
+    root <%= $docroot %>;
+    index <%= $index_file %>;
+
+    location = /healthz {
+        access_log off;
+        return 200 'ok';
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+<% if $php { -%>
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        include /etc/nginx/fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_pass unix:<%= $php_socket %>;
+    }
+<% } -%>
+}

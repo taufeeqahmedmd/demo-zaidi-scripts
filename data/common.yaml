@@ -1,0 +1,44 @@
+---
+lookup_options:
+  profile::base::ntp_servers:
+    merge: first
+  profile::base::admin_users:
+    merge: unique
+  profile::base::firewall_rules:
+    merge:
+      strategy: deep
+  profile::webserver::vhosts:
+    merge: hash
+  profile::base::monitoring_api_key:
+    convert_to: 'Sensitive'
+  profile::database::db_password:
+    convert_to: 'Sensitive'
+  profile::database::postgres_password:
+    convert_to: 'Sensitive'
+
+profile::base::ntp_servers:
+  - '0.pool.ntp.org'
+  - '1.pool.ntp.org'
+
+profile::base::admin_users:
+  - 'alice'
+  - 'bob'
+
+# Optional public keys for the administrators: key body only, without "ssh-ed25519".
+# Example:  alice: 'AAAAC3Nza...'
+profile::base::admin_ssh_keys: {}
+
+profile::base::firewall_rules:
+  '020 accept monitoring scrape':
+    dport: 9100
+    source: '10.0.0.0/8'
+
+# REPLACE_ME values are filled in on the Puppet primary with a random secret,
+# encrypted with that server's eyaml key. See azure/node/fincore-sync.sh.
+profile::base::monitoring_api_key: 'ENC[PKCS7,REPLACE_ME]'
+
+profile::webserver::vhosts:
+  app:
+    server_name: 'app.fincore.internal'
+  api:
+    server_name: 'api.fincore.internal'

@@ -1,0 +1,20 @@
+<%- |
+  String[1] $banner,
+  String[1] $fqdn,
+  String[1] $ip,
+  String[1] $os,
+  String[1] $role,
+  String[1] $environment_name,
+  Integer[1] $processors,
+  Array[String[1]] $admin_users,
+| -%>
+============================================================
+ FinCore Systems - managed by Puppet
+ <%= $banner %>
+------------------------------------------------------------
+ Host        : <%= $fqdn %> (<%= $ip %>)
+ OS          : <%= $os %>, <%= $processors %> CPU(s)
+ Role        : <%= $role %>
+ Environment : <%= $environment_name %>
+ Admins      : <%= $admin_users.join(', ') %>
+============================================================

@@ -1,0 +1,5 @@
+---
+profile::base::admin_users:
+  - 'carol'
+profile::database::db_password: 'ENC[PKCS7,REPLACE_ME]'
+profile::database::postgres_password: 'ENC[PKCS7,REPLACE_ME]'
